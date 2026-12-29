@@ -120,6 +120,13 @@
           <div class="field"><label class="label">課程分類</label><input id="pmkCategory" type="text" placeholder="例：螺紋加工、車削基礎"></div>
           <div class="field"><label class="label">說明</label><input type="text" value="網址欄改填「主機上的影片檔或資料夾路徑」；只上傳 PMKTOOLS 的 R2，登入 udrills 才能看" readonly></div>
         </div>
+        <div class="row"><button class="btn" type="button" id="pkOpen" style="background:#b45309">📂 從主機選影片</button><span class="hint">勾一支會填到單支欄；勾多支會填到批次欄</span></div>
+        <div id="pkPanel" style="display:none;margin-top:12px;background:#0f1c35;border:1px solid var(--line);border-radius:12px;padding:12px">
+          <div class="row" id="pkBar"></div>
+          <div class="small mono" id="pkDir" style="margin:8px 0"></div>
+          <div id="pkList" style="max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:10px"></div>
+          <div class="row" style="margin-top:10px"><button class="btn" type="button" id="pkUse">✔ 使用勾選的影片</button><button class="btn btn-secondary" type="button" id="pkAll">全選本資料夾</button><button class="btn btn-secondary" type="button" id="pkClose">關閉</button><span class="small" id="pkCount"></span></div>
+        </div>
       </div>
 
       <div class="grid">
@@ -378,6 +385,47 @@ https://www.youtube.com/watch?v=..."></textarea>
       const b = document.getElementById("batchUrls");
       if (b) b.placeholder = on ? "D:\\教育訓練\\EP11.mpg\nD:\\教育訓練\\EP12.mp4" : "https://www.youtube.com/watch?v=...\nhttps://www.youtube.com/watch?v=...\nhttps://www.youtube.com/watch?v=...";
     }
+
+    /* ---------- 聯鑽教育訓練：從主機選影片（07 /pmk/browse，唯讀） ---------- */
+    let PK = { dir: "", files: [] };
+    const pkSel = new Set();
+    async function pkLoad(dir) {
+      const list = document.getElementById("pkList");
+      list.innerHTML = '<div class="empty">讀取中…</div>';
+      try {
+        const r = await fetch(SERVER + "/pmk/browse?dir=" + encodeURIComponent(dir || ""));
+        const j = await r.json();
+        if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
+        PK = j;
+        document.getElementById("pkDir").textContent = j.dir;
+        const sc = (j.shortcuts || []).map(p => `<button class="btn btn-secondary" type="button" data-pkdir="${escapeHtml(p)}">${/inbox/i.test(p) ? "📥 收件匣" : "📁 training"}</button>`).join("");
+        const rt = (j.roots || []).map(p => `<button class="btn btn-secondary" type="button" data-pkdir="${escapeHtml(p)}">💽 ${escapeHtml(p)}</button>`).join("");
+        document.getElementById("pkBar").innerHTML = (j.parent ? `<button class="btn btn-secondary" type="button" data-pkdir="${escapeHtml(j.parent)}">⬆ 上一層</button>` : "") + sc + rt;
+        const mb = n => (n / 1048576).toFixed(n > 104857600 ? 0 : 1) + " MB";
+        list.innerHTML = (j.dirs || []).map(d => `<div class="pk-row" data-pkdir="${escapeHtml(j.dir.replace(/[\\/]+$/, "") + (j.dir.includes("/") ? "/" : "\\") + d)}" style="padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer">📁 ${escapeHtml(d)}</div>`).join("")
+          + (j.files || []).map(f => `<label style="display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer"><input type="checkbox" data-pkfile="${escapeHtml(f.path)}" ${pkSel.has(f.path) ? "checked" : ""}><span style="flex:1">🎬 ${escapeHtml(f.name)}</span>${f.done ? '<span class="status success">已做過</span>' : ""}<span class="small">${mb(f.size)}</span><span class="small">${escapeHtml(f.mtime)}</span></label>`).join("")
+          || '<div class="empty">這個資料夾沒有影片</div>';
+        pkCount();
+      } catch (e) {
+        list.innerHTML = `<div class="empty">讀不到主機資料夾：${escapeHtml(e.message)}<br>請確認 07 已更新成 v57 並重新啟動</div>`;
+      }
+    }
+    function pkCount() { document.getElementById("pkCount").textContent = pkSel.size ? `已勾 ${pkSel.size} 支` : ""; }
+    document.addEventListener("click", e => {
+      if (e.target.id === "pkOpen") { const p = document.getElementById("pkPanel"); const on = p.style.display === "none"; p.style.display = on ? "" : "none"; if (on) pkLoad(PK.dir); return; }
+      if (e.target.id === "pkClose") { document.getElementById("pkPanel").style.display = "none"; return; }
+      const d = e.target.closest("[data-pkdir]"); if (d) { pkLoad(d.dataset.pkdir); return; }
+      if (e.target.id === "pkAll") { (PK.files || []).forEach(f => pkSel.add(f.path)); pkLoad(PK.dir); return; }
+      if (e.target.id === "pkUse") {
+        const a = [...pkSel];
+        if (!a.length) { alert("請先勾選影片"); return; }
+        if (a.length === 1) { document.getElementById("url").value = a[0]; document.getElementById("batchUrls").value = ""; }
+        else { document.getElementById("url").value = ""; document.getElementById("batchUrls").value = a.join("\n"); }
+        pkSel.clear(); document.getElementById("pkPanel").style.display = "none";
+        alert(a.length === 1 ? "已填入單支欄，按「建立單支任務」" : `已填入批次欄 ${a.length} 支，按「批次建立並排隊」`);
+      }
+    });
+    document.addEventListener("change", e => { const f = e.target.dataset && e.target.dataset.pkfile; if (!f) return; e.target.checked ? pkSel.add(f) : pkSel.delete(f); pkCount(); });
 
     function defaultDomainByMajor(major) {
       return major === "pro" ? "" : "";
