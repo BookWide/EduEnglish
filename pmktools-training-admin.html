@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>教育訓練管理｜PMKTOOLS</title><meta name="robots" content="noindex">
+<style>
+:root{--b:#1d4ed8;--r:#dc2626;--g:#16a34a;--line:#e5e7eb;--mut:#6b7280;--bg:#f8fafc}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 system-ui,-apple-system,"Microsoft JhengHei",sans-serif;background:var(--bg);color:#111827}
+header{display:flex;align-items:center;gap:10px;padding:10px 16px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0}header .sp{flex:1}header a{color:var(--b);text-decoration:none}
+.btn{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:5px 11px;cursor:pointer;font:inherit;white-space:nowrap}.btn.p{background:var(--b);color:#fff;border-color:var(--b)}.btn.r{color:var(--r)}
+input,select,textarea{font:inherit;border:1px solid #cbd5e1;border-radius:8px;padding:5px 8px;background:#fff;width:100%}
+main{max-width:1180px;margin:14px auto;padding:0 14px}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{background:#f1f5f9;font-size:13px;color:#374151}
+td small{color:var(--mut);display:block;font:12px ui-monospace,Consolas,monospace}
+.pub{font-size:12px;border-radius:12px;padding:2px 9px;cursor:pointer;border:1px solid}.pub.on{color:var(--g);border-color:#86efac;background:#f0fdf4}.pub.off{color:var(--mut);border-color:#e5e7eb}
+.empty{color:var(--mut);text-align:center;padding:40px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;padding:8px 16px;border-radius:8px;display:none;z-index:20}
+dialog{border:none;border-radius:12px;padding:0;width:min(900px,96vw)}dialog::backdrop{background:rgba(0,0,0,.35)}
+dialog .hd{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+dialog .bd{padding:12px 14px;max-height:70vh;overflow:auto}
+.cr{display:grid;grid-template-columns:70px 1fr 1fr;gap:6px;margin-bottom:4px;align-items:center}.cr code{font-size:12px;color:var(--mut)}
+h4{margin:14px 0 6px;font-size:14px;display:flex;justify-content:space-between;align-items:center}h4:first-child{margin-top:0}
+.nr{display:grid;gap:6px;margin-bottom:6px;align-items:start}.nr.p{grid-template-columns:70px 1fr 1fr 30px}.nr.t{grid-template-columns:1fr 1fr 2fr 2fr 30px}.nr.s{grid-template-columns:1fr 1fr}
+.qb{border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px;display:grid;grid-template-columns:1fr 1fr;gap:6px}.qb .w2{grid-column:span 2}.qb label{font-size:12px;color:var(--mut)}.qb select{width:auto;margin-left:6px}
+.x{border:0;background:none;color:var(--r);cursor:pointer;font-size:16px}
+</style></head><body>
+<header><h1>教育訓練管理</h1><a href="/pmktools-training.html" target="_blank">前台看課程 ↗</a><span class="sp"></span><button class="btn" id="outlineBtn">大綱</button> <button class="btn" id="reload">重新整理</button></header>
+<main><div id="list"><div class="empty">載入中…</div></div></main>
+<dialog id="dlg"><div class="hd"><b id="dt">字幕</b><span><button class="btn p" id="dsave">儲存</button> <button class="btn" onclick="dlg.close()">關閉</button></span></div><div class="bd" id="dbody"></div></dialog>
+<div id="toast"></div>
+<script>
+(function(){'use strict';
+const API='https://pmktools-api.pmktools.workers.dev';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const tok=()=>localStorage.getItem('pmk_session_v1')||'';
+function login(){location.href='/pmktools-login.html?next='+encodeURIComponent(location.pathname)}
+async function api(path,body){const r=await fetch(API+'/api/pmk-admin/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+tok(),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});
+  const j=await r.json().catch(()=>({}));if(r.status===401){login();throw new Error('請先登入')}if(!r.ok||j.ok===false)throw new Error(j.message||j.error||('HTTP '+r.status));return j}
+function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',2200)}
+const mmss=t=>{t=Math.max(0,Math.floor(t||0));return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')};
+let ROWS=[],OUT=[];
+const flatO=o=>(o||[]).map(x=>({cat:x.cat,units:x.units||[].concat(...(x.levels||[]))}));
+async function load(){try{const j=await api('train-list');ROWS=j.rows;OUT=flatO(j.outline);draw()}catch(e){$('list').innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
+function catOpts(cur){const a=OUT.map(o=>o.cat);if(cur&&!a.includes(cur))a.unshift(cur);return (cur?'':'<option value="">（選分類）</option>')+a.map(c=>`<option ${c===cur?'selected':''}>${esc(c)}</option>`).join('')}
+function unitOpts(cat,cur){const o=OUT.find(x=>x.cat===cat),u=(o&&o.units)||[];const a=[...u];if(cur&&!a.includes(cur))a.unshift(cur);return '<option value="">（選單元）</option>'+a.map(x=>`<option ${x===cur?'selected':''}>${esc(x)}</option>`).join('')}
+function draw(){if(!ROWS.length){$('list').innerHTML='<div class="empty">還沒有課程。用製片程式 PMK_RUN_TRAINING_VIDEO.bat 上傳影片後會出現在這裡。</div>';return}
+  $('list').innerHTML=`<table><tr><th style="width:34%">課名／摘要</th><th>分類／單元</th><th>排序</th><th>觀看對象</th><th>上架</th><th></th></tr>${ROWS.map(r=>`<tr data-s="${esc(r.slug)}">
+  <td><input data-f="title" value="${esc(r.title)}"><textarea data-f="summary" rows="2" style="margin-top:4px">${esc(r.summary)}</textarea><small>${esc(r.slug)}・${mmss(r.duration_sec)}・${esc(r.source_lang||'')}${r.title_orig?'・原檔 '+esc(r.title_orig):''}</small></td>
+  <td style="width:200px"><select data-f="category">${catOpts(r.category)}</select><select data-f="unit" style="margin-top:4px">${unitOpts(r.category,r.unit)}</select></td>
+  <td style="width:70px"><input data-f="sort" type="number" value="${+r.sort||0}"></td>
+  <td style="width:150px"><select data-f="audience">${[['member','所有登入會員'],['customer','已對應公司的客戶'],['admin','只有後台（試看）']].map(([v,n])=>`<option value="${v}" ${r.audience===v?'selected':''}>${n}</option>`).join('')}</select><label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13px;color:#374151;white-space:nowrap"><input type="checkbox" data-f="glossary" style="width:auto" ${r.glossary!==false?'checked':''}>收錄名詞庫</label></td>
+  <td><span class="pub ${r.published?'on':'off'}" data-pub>${r.published?'已上架':'未上架'}</span></td>
+  <td style="white-space:nowrap"><button class="btn p" data-save>存</button> <button class="btn" data-cues>字幕</button> <button class="btn" data-notes>講義</button> <button class="btn" data-ppt>簡報</button> <a class="btn" href="/pmktools-training.html?slug=${encodeURIComponent(r.slug)}" target="_blank" style="text-decoration:none;color:inherit">看</a> <button class="btn r" data-del>刪</button></td></tr>`).join('')}</table>
+`}
+const val=(tr,f)=>tr.querySelector(`[data-f="${f}"]`).value;
+let CUR=null,CUES=[],MODE='cues',NOTES={};
+const ms=t=>{t=Math.max(0,Math.floor(+t||0));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
+const sec=v=>{const m=String(v||'').trim().match(/^(\d+):(\d{1,2})$/);return m?(+m[1])*60+(+m[2]):(+v||0)};
+const nl=x=>String(x??'').replace(/^\s*[（(]?[A-FＡ-Ｆ][)）.．、:：]\s*/,'');
+function notesForm(n){
+  const P=n.points||[],T=n.terms||[],Q=n.quiz||[];
+  return `<h4>摘要</h4><div class="nr s"><textarea data-n="summary" rows="3">${esc(n.summary||'')}</textarea><textarea data-n="summary_en" rows="3">${esc(n.summary_en||'')}</textarea></div>
+  <h4>重點 <button class="btn" data-add="p">＋ 一條</button></h4><div id="nP">${P.map(pRow).join('')}</div>
+  <h4>名詞 <button class="btn" data-add="t">＋ 一個</button></h4><div id="nT">${T.map(tRow).join('')}</div>
+  <h4>測驗 <button class="btn" data-add="q">＋ 一題</button></h4><div id="nQ">${Q.map(qRow).join('')}</div>`}
+const pRow=p=>`<div class="nr p"><input data-k="t" value="${ms(p.t)}" title="時間 分:秒"><input data-k="text" value="${esc(p.text||'')}" placeholder="中文"><input data-k="en" value="${esc(p.en||'')}" placeholder="English"><button class="x" data-del>✕</button></div>`;
+const tRow=t=>`<div class="nr t"><input data-k="term" value="${esc(t.term||'')}" placeholder="名詞"><input data-k="en" value="${esc(t.en||'')}" placeholder="English"><input data-k="desc" value="${esc(t.desc||'')}" placeholder="說明"><input data-k="desc_en" value="${esc(t.desc_en||'')}" placeholder="English"><button class="x" data-del>✕</button></div>`;
+const qRow=q=>{const o=q.options||[],oe=q.options_en||[];return `<div class="qb"><input data-k="q" value="${esc(q.q||'')}" placeholder="題目"><input data-k="q_en" value="${esc(q.q_en||'')}" placeholder="Question">
+  <div class="w2"><label>選項：一行一個，「中文 | English」；正確答案</label> <select data-k="answer">${[0,1,2,3,4,5].map(i=>`<option value="${i}" ${+q.answer===i?'selected':''}>${'ABCDEF'[i]}</option>`).join('')}</select></div>
+  <textarea class="w2" data-k="opts" rows="4">${esc(o.map((x,i)=>nl(x)+(oe[i]?' | '+nl(oe[i]):'')).join('\n'))}</textarea>
+  <input data-k="explain" value="${esc(q.explain||'')}" placeholder="解說"><input data-k="explain_en" value="${esc(q.explain_en||'')}" placeholder="Explanation">
+  <div class="w2" style="text-align:right"><button class="x" data-del>✕ 刪這題</button></div></div>`};
+function readNotes(){const B=$('dbody'),v=(el,k)=>el.querySelector(`[data-k="${k}"]`).value.trim();
+  const n=Object.assign({},NOTES,{summary:B.querySelector('[data-n="summary"]').value.trim(),summary_en:B.querySelector('[data-n="summary_en"]').value.trim()});
+  n.points=[...B.querySelectorAll('#nP .nr')].map(r=>({t:sec(v(r,'t')),text:v(r,'text'),en:v(r,'en')})).filter(p=>p.text||p.en).sort((a,b)=>a.t-b.t);
+  n.terms=[...B.querySelectorAll('#nT .nr')].map(r=>({term:v(r,'term'),en:v(r,'en'),desc:v(r,'desc'),desc_en:v(r,'desc_en')})).filter(t=>t.term||t.en);
+  n.quiz=[...B.querySelectorAll('#nQ .qb')].map(r=>{const L=v(r,'opts').split('\n').map(x=>x.trim()).filter(Boolean).map(x=>x.split('|'));
+    return {q:v(r,'q'),q_en:v(r,'q_en'),options:L.map(x=>x[0].trim()),options_en:L.map(x=>(x[1]||'').trim()),answer:+v(r,'answer'),explain:v(r,'explain'),explain_en:v(r,'explain_en')}}).filter(q=>q.q&&q.options.length);
+  return n}
+$('dbody').addEventListener('click',e=>{const a=e.target.dataset.add;if(a){const box=$({p:'nP',t:'nT',q:'nQ'}[a]);box.insertAdjacentHTML('beforeend',{p:pRow,t:tRow,q:qRow}[a]({}));return}
+  if(e.target.matches('[data-del]'))e.target.closest('.nr,.qb').remove()});
+$('list').onclick=async e=>{const tr=e.target.closest('tr[data-s]');if(!tr)return;const slug=tr.dataset.s,r=ROWS.find(x=>x.slug===slug);
+  try{
+    if(e.target.matches('[data-save]')){await api('train-save',{slug,title:val(tr,'title'),summary:val(tr,'summary'),category:val(tr,'category'),unit:val(tr,'unit'),glossary:tr.querySelector('[data-f="glossary"]').checked,sort:+val(tr,'sort')||0,audience:val(tr,'audience')});toast('已存');load()}
+    if(e.target.matches('[data-pub]')){await api('train-save',{slug,published:!r.published,title:val(tr,'title'),summary:val(tr,'summary'),category:val(tr,'category'),unit:val(tr,'unit'),glossary:tr.querySelector('[data-f="glossary"]').checked,sort:+val(tr,'sort')||0,audience:val(tr,'audience')==='admin'&&!r.published?'member':val(tr,'audience')});toast(r.published?'已下架':'已上架');load()}
+    if(e.target.matches('[data-del]')){if(!confirm('刪除「'+(r.title||slug)+'」？影片、字幕、講義會一起從 R2 刪掉。'))return;await api('train-delete',{slug});toast('已刪除');load()}
+    if(e.target.matches('[data-ppt]')){const fi=document.createElement('input');fi.type='file';fi.multiple=true;fi.accept='image/jpeg,image/png';
+      fi.onchange=async()=>{const fs=[...fi.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));if(!fs.length)return;
+        if(!confirm(`上傳 ${fs.length} 張簡報到「${r.title||slug}」？會取代原本的簡報。\n（依檔名排序：${fs.map(f=>f.name).slice(0,4).join('、')}${fs.length>4?'…':''}）`))return;
+        try{for(let i=0;i<fs.length;i++){toast(`上傳簡報 ${i+1}/${fs.length}…`);const rr=await fetch(API+'/api/pmk-admin/train-slide-up?slug='+encodeURIComponent(slug)+'&n='+(i+1),{method:'POST',headers:{Authorization:'Bearer '+tok(),'Content-Type':fs[i].type||'image/jpeg'},body:fs[i]});const jj=await rr.json().catch(()=>({}));if(!rr.ok||jj.ok===false)throw new Error(jj.message||'上傳失敗')}
+          await api('train-slides-save',{slug,count:fs.length});toast(`簡報 ${fs.length} 張已上傳`)}catch(er){toast(er.message)}};
+      fi.click()}
+    if(e.target.matches('[data-notes]')){CUR=slug;MODE='notes';const j=await api('train-cues?slug='+encodeURIComponent(slug));NOTES=j.notes||{};
+      $('dt').textContent='講義：'+(r.title||slug);$('dbody').innerHTML=notesForm(NOTES);$('dlg').showModal()}
+    if(e.target.matches('[data-cues]')){CUR=slug;MODE='cues';const j=await api('train-cues?slug='+encodeURIComponent(slug));CUES=j.cues||[];
+      $('dt').textContent='字幕：'+(r.title||slug);const bi=CUES.some(c=>c.t&&c.t!==c.zh);
+      $('dbody').innerHTML=CUES.length?CUES.map((c,i)=>`<div class="cr"><code>${mmss(c.s)}</code><input data-i="${i}" data-k="zh" value="${esc(c.zh||'')}">${bi?`<input data-i="${i}" data-k="t" value="${esc(c.t||'')}">`:'<span></span>'}</div>`).join(''):'<div class="empty">沒有字幕</div>';$('dlg').showModal()}
+  }catch(er){toast(er.message)}};
+$('dsave').onclick=async()=>{
+  if(MODE==='outline'){const o=parseOut($('olText').value);if(!o.length)return toast('大綱是空的');
+    try{await api('train-outline-save',{outline:o});toast('大綱已存');$('dlg').close();load()}catch(er){toast(er.message)}return}
+  if(MODE==='notes'){try{await api('train-cues-save',{slug:CUR,notes:readNotes()});toast('講義已存');$('dlg').close()}catch(er){toast(er.message)}return}
+  $('dbody').querySelectorAll('input[data-i]').forEach(i=>{CUES[+i.dataset.i][i.dataset.k]=i.value});
+  try{await api('train-cues-save',{slug:CUR,cues:CUES});toast('字幕已存');$('dlg').close()}catch(er){toast(er.message)}};
+$('reload').onclick=load;
+$('list').addEventListener('change',e=>{const f=e.target.dataset.f;if(f!=='category')return;const tr=e.target.closest('tr');
+  tr.querySelector('[data-f="unit"]').innerHTML=unitOpts(val(tr,'category'),'')});
+/* 大綱：「# 分類」一行，下面一行一個單元 */
+const outText=o=>o.map(x=>`# ${x.cat}\n`+(x.units||[]).join('\n')).join('\n\n');
+function parseOut(t){const out=[];let cur=null;
+  for(const line of t.split(/\r?\n/)){const l=line.trim();if(!l)continue;
+    const h=l.match(/^#\s*(.+)$/);if(h){cur={cat:h[1].trim(),units:[]};out.push(cur);continue}
+    if(cur)cur.units.push(l.replace(/^[-•*]\s*/,''))}
+  return out}
+$('outlineBtn').onclick=()=>{MODE='outline';$('dt').textContent='課程大綱（# 分類，下面一行一個單元）';
+  $('dbody').innerHTML=`<textarea id="olText" rows="28" style="font:13px/1.6 ui-monospace,Consolas,monospace">${esc(outText(OUT))}</textarea><div style="margin-top:8px;display:flex;gap:8px;align-items:center"><button class="btn r" id="olReset">還原預設大綱</button><small style="color:var(--mut)">改單元名稱後，原本排在舊名稱的課會出現在「其他」，要到列表重選單元</small></div>`;$('dlg').showModal()};
+$('dbody').addEventListener('click',async e=>{if(e.target.id!=='olReset')return;if(!confirm('還原成預設大綱？'))return;
+  try{await api('train-outline-save',{reset:true});toast('已還原');$('dlg').close();load()}catch(er){toast(er.message)}});
+if(!tok())login();else load();
+})();
+</script></body></html>
